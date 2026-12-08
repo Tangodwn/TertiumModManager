@@ -1759,6 +1759,9 @@ class TertiumApp:
             messagebox.showerror("Tertium Update Log", str(exc))
 
     def clean_update_cache(self) -> None:
+        if self.worker_active:
+            messagebox.showinfo("Tertium is busy", "Finish the current task before cleaning the update cache.")
+            return
         try:
             result = cleanup_update_cache(keep_log=True)
             self.log_line(
@@ -2477,12 +2480,18 @@ class TertiumApp:
         self._run_worker(lambda: self._repair_worker(False), "Repairing Darktide after update…")
 
     def repair_and_launch(self, skip_crash_guard: bool = False) -> None:
-        # PLAY MODDED must never resume or open a pending Nexus authorization queue.
-        # A user can return to Update All later; launching the game cancels guided browser work.
+        # Pause browser authorization without discarding the resumable queue.
+        if self.worker_active:
+            messagebox.showinfo("Tertium is busy", "Finish the current task before launching Darktide.")
+            return
         self.guided_update_active = False
-        self.guided_update_queue.clear()
         self.guided_waiting_mod_id = None
         self.guided_installing_mod_id = None
+        if self.guided_update_queue:
+            self._save_guided_update_state()
+            self.guided_update_status.set(
+                f"Update queue: {len(self.guided_update_queue)} paused · next: {self.guided_update_queue[0][0].name}"
+            )
         if not self.game_dir:
             messagebox.showerror("Setup", "Choose your Darktide game folder first.")
             return
@@ -2700,12 +2709,18 @@ class TertiumApp:
             "Tertium will open each required Nexus page in order. Click Mod Manager Download once on that page; "
             "Tertium will receive the NXM link, install the update, and automatically continue.",
         )
-        self._open_next_guided_update()
+        self.root.after(250, self._open_next_guided_update)
 
     def _open_next_guided_update(self) -> None:
         if not self.guided_update_active:
             return
         if self.worker_active or self.guided_installing_mod_id is not None:
+            return
+        if is_darktide_running():
+            self.guided_update_active = False
+            self.guided_waiting_mod_id = None
+            self._save_guided_update_state()
+            self.guided_update_status.set("Update queue: paused while Darktide is running")
             return
         if not self.guided_update_queue:
             self._clear_guided_update_state()
@@ -2728,7 +2743,16 @@ class TertiumApp:
         url = f"https://www.nexusmods.com/{GAME_DOMAIN}/mods/{old.mod_id}?tab=files"
         if file_id:
             url += f"&file_id={file_id}"
-        webbrowser.open(url)
+        try:
+            opened = webbrowser.open(url)
+        except Exception:
+            opened = False
+        if not opened:
+            self.guided_update_active = False
+            self.guided_waiting_mod_id = None
+            self._save_guided_update_state()
+            self.guided_update_status.set("Update queue: paused · browser did not open")
+            self.log_line("Nexus page could not be opened. Press Update All to retry.")
 
     def _update_all_worker(self) -> None:
         client = NexusClient(self.api_key)
