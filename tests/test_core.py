@@ -1276,3 +1276,33 @@ def test_windows_process_entries_are_native_no_console_helper():
     assert "subprocess" not in source
     assert "CreateToolhelp32Snapshot" in source
     assert "QueryFullProcessImageNameW" in source
+
+
+def test_cached_repair_restores_disabled_mod_and_rejects_tampering(tmp_path, monkeypatch):
+    import core
+    import pytest
+    monkeypatch.setattr(core, "is_darktide_running", lambda: False)
+    game = tmp_path / "game"
+    (game / "bundle").mkdir(parents=True)
+    (game / "binaries").mkdir()
+    store = core.RegistryStore(tmp_path / "state")
+    record = core.ModRecord(mod_id=555, file_id=1, name="Example", version="1.0", file_name="example.zip")
+    archive = store.cache_archive_path(record.mod_id, record.file_id, record.file_name)
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("Example/Example.mod", "return {}")
+        zf.writestr("Example/data.lua", "original")
+    core.install_archive(game, archive, record, store)
+    core.toggle_mod_folder(game, "Example", False)
+    core.sync_registry_folders(game, store)
+    damaged = game / "mods" / "_Example" / "data.lua"
+    damaged.write_text("damaged", encoding="utf-8")
+    repaired = core.repair_cached_mod(game, store, 555)
+    assert repaired.file_id == 1
+    assert repaired.enabled is False
+    assert damaged.read_text(encoding="utf-8") == "original"
+    assert not (game / "mods" / "Example").exists()
+    archive.write_bytes(b"corrupted archive")
+    damaged.write_text("second damage", encoding="utf-8")
+    with pytest.raises(core.ModManagerError, match="No verified cached archive"):
+        core.repair_cached_mod(game, store, 555)
+    assert damaged.read_text(encoding="utf-8") == "second damage"
