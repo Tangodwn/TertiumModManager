@@ -1359,3 +1359,34 @@ def test_order_plan_ignores_disabled_optional_target(tmp_path):
     plan = core.plan_mod_load_order(game, ["Alpha"])
     assert plan["ok"]
     assert plan["order"] == ["Alpha"]
+
+
+def test_setup_prefers_valid_manifest_install(tmp_path, monkeypatch):
+    import core
+    roots = [tmp_path / name for name in ("invalid", "fallback", "registered")]
+    for idx, root in enumerate(roots):
+        game = root / "steamapps" / "common" / core.GAME_FOLDER_NAME
+        (game / "bundle").mkdir(parents=True)
+        if idx:
+            (game / "binaries").mkdir()
+        if idx != 1:
+            (root / "steamapps" / f"appmanifest_{core.STEAM_APP_ID}.acf").write_text("", encoding="utf-8")
+    monkeypatch.setattr(core, "_candidate_steam_roots", lambda: roots)
+    assert core.detect_darktide_install() == (roots[2] / "steamapps" / "common" / core.GAME_FOLDER_NAME).resolve()
+
+
+def test_unmodded_scan_preserves_registry_without_creating_mods(tmp_path):
+    import core
+    game = tmp_path / "game"
+    (game / "bundle").mkdir(parents=True)
+    (game / "binaries").mkdir()
+    store = core.RegistryStore(tmp_path / "state")
+    store.upsert(core.ModRecord(mod_id=-123, file_id=0, name="Existing", folders=["Existing"], source="local"))
+    before = store.path.read_bytes()
+    assert core.scan_installed_mods(game) == []
+    assert not core.has_dmf(game)
+    assert not core.has_aml(game)
+    result = core.reconcile_installed_registry(game, store)
+    assert result["pruned_count"] == 0
+    assert not (game / "mods").exists()
+    assert store.path.read_bytes() == before
