@@ -1306,3 +1306,56 @@ def test_cached_repair_restores_disabled_mod_and_rejects_tampering(tmp_path, mon
     with pytest.raises(core.ModManagerError, match="No verified cached archive"):
         core.repair_cached_mod(game, store, 555)
     assert damaged.read_text(encoding="utf-8") == "second damage"
+
+
+def test_order_planner_resolves_rules_and_preserves_comments(tmp_path):
+    import core
+    game = tmp_path / "game"
+    for name, descriptor in (
+        ("Alpha", 'return { require = {"Beta"} }'),
+        ("Beta", 'return { load_after = {"Gamma"} }'),
+        ("Gamma", 'return {}'),
+    ):
+        folder = game / "mods" / name
+        folder.mkdir(parents=True)
+        (folder / f"{name}.mod").write_text(descriptor, encoding="utf-8")
+    path = game / "mods" / "mod_load_order.txt"
+    path.write_text("-- custom order\nAlpha\nBeta\nGamma\n", encoding="utf-8")
+    plan = core.plan_mod_load_order(game, ["Alpha", "Beta", "Gamma"])
+    assert plan["ok"]
+    assert plan["order"] == ["Gamma", "Beta", "Alpha"]
+    core.write_mod_load_order(game, ["Alpha", "Beta", "Gamma"])
+    assert core.current_mod_load_order(game) == plan["order"]
+    assert "-- custom order" in path.read_text(encoding="utf-8")
+
+
+def test_order_cycle_preserves_previous_file(tmp_path):
+    import core
+    game = tmp_path / "game"
+    for name, dep in (("Alpha", "Beta"), ("Beta", "Alpha")):
+        folder = game / "mods" / name
+        folder.mkdir(parents=True)
+        (folder / f"{name}.mod").write_text('return { load_after = {"' + dep + '"} }', encoding="utf-8")
+    path = game / "mods" / "mod_load_order.txt"
+    path.write_bytes(b"-- original\nAlpha\nBeta\n")
+    before = path.read_bytes()
+    plan = core.plan_mod_load_order(game, ["Alpha", "Beta"])
+    assert not plan["ok"]
+    assert set(plan["unresolved"]) == {"Alpha", "Beta"}
+    core.write_mod_load_order(game, ["Alpha", "Beta"])
+    assert path.read_bytes() == before
+
+
+def test_order_plan_ignores_disabled_optional_target(tmp_path):
+    import core
+    game = tmp_path / "game"
+    for folder_name, logical, descriptor in (
+        ("Alpha", "Alpha", 'return { load_after = {"Beta"} }'),
+        ("_Beta", "Beta", 'return {}'),
+    ):
+        folder = game / "mods" / folder_name
+        folder.mkdir(parents=True)
+        (folder / f"{logical}.mod").write_text(descriptor, encoding="utf-8")
+    plan = core.plan_mod_load_order(game, ["Alpha"])
+    assert plan["ok"]
+    assert plan["order"] == ["Alpha"]
