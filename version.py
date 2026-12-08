@@ -1,2 +1,2 @@
-__version__ = "0.8.36"
-RELEASE_NAME = "Queue Reliability Hardening"
+__version__ = "0.8.37"
+RELEASE_NAME = "Mod Integrity & Repair"
