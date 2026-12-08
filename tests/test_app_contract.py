@@ -30,7 +30,9 @@ def test_play_modded_never_advances_guided_nexus_queue():
 
     repair = source[source.index("    def repair_and_launch"):source.index("    def _repair_worker")]
     assert "self.guided_update_active = False" in repair
-    assert "self.guided_update_queue.clear()" in repair
+    assert "self.guided_update_queue.clear()" not in repair
+    assert "self._save_guided_update_state()" in repair
+    assert "if self.worker_active:" in repair
     assert "self.guided_waiting_mod_id = None" in repair
     assert "self.guided_installing_mod_id = None" in repair
 
@@ -256,3 +258,13 @@ def test_guided_update_queue_persists_and_resumes():
     assert 'self.guided_update_status = StringVar(value="Update queue: idle")' in source
     assert "self._save_guided_update_state()" in source
     assert "resume from this mod" in source
+
+
+def test_guided_queue_waits_for_worker_and_pauses_on_browser_failure():
+    source = (Path(__file__).resolve().parents[1] / "app.py").read_text(encoding="utf-8")
+    begin = source[source.index("    def _begin_guided_updates"):source.index("    def _open_next_guided_update")]
+    advance = source[source.index("    def _open_next_guided_update"):source.index("    def _update_all_worker")]
+    assert "self.root.after(250, self._open_next_guided_update)" in begin
+    assert "if not opened:" in advance
+    assert "self._save_guided_update_state()" in advance
+    assert "if is_darktide_running():" in advance
