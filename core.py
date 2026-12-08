@@ -448,6 +448,7 @@ def parse_steam_library_paths(vdf_text: str) -> list[Path]:
 
 def detect_darktide_install() -> Path | None:
     checked: set[str] = set()
+    fallback = None
     for steam_root in _candidate_steam_roots():
         key = str(steam_root).lower()
         if key in checked:
@@ -465,18 +466,20 @@ def detect_darktide_install() -> Path | None:
             steamapps = lib / "steamapps"
             manifest = steamapps / f"appmanifest_{STEAM_APP_ID}.acf"
             game = steamapps / "common" / GAME_FOLDER_NAME
-            if manifest.exists() and game.exists():
+            if not validate_game_dir(game)[0]:
+                continue
+            if manifest.is_file():
                 return game.resolve()
-            if game.exists():
-                return game.resolve()
-    return None
+            if fallback is None:
+                fallback = game.resolve()
+    return fallback
 
 
 def validate_game_dir(game_dir: Path) -> tuple[bool, str]:
     if not game_dir.exists():
         return False, "Folder does not exist."
     likely = [game_dir / "bundle", game_dir / "binaries"]
-    if not all(p.exists() for p in likely):
+    if not all(p.is_dir() for p in likely):
         return False, "That folder does not look like the Darktide installation root (bundle/ and binaries/ are missing)."
     return True, "Darktide folder looks valid."
 
@@ -485,18 +488,20 @@ def game_dir_writable(game_dir: Path) -> bool:
     """Test actual write access instead of relying on os.access semantics on Windows."""
     if not game_dir.exists():
         return False
-    probe = game_dir / f".tertium-write-test-{os.getpid()}"
+    probe = None
     try:
-        with probe.open("xb") as fh:
+        with tempfile.NamedTemporaryFile(dir=game_dir, prefix=".tertium-write-test-", delete=False) as fh:
+            probe = Path(fh.name)
             fh.write(b"ok")
         return True
     except OSError:
         return False
     finally:
-        try:
-            probe.unlink(missing_ok=True)
-        except OSError:
-            pass
+        if probe is not None:
+            try:
+                probe.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def ensure_game_dir_writable(game_dir: Path) -> None:
