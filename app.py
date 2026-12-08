@@ -1126,7 +1126,11 @@ class TertiumApp:
             versions,
         )
         if len(learned) == 1:
-            return dict(learned[0])
+            candidate = dict(learned[0])
+            candidate["confidence"] = "medium"
+            candidate["score"] = min(55, int(candidate.get("score") or 55))
+            candidate["source"] = "learned-crash-signature"
+            return candidate
         return None
 
     def _arm_crash_retest(self, logical_name: str) -> None:
@@ -1204,6 +1208,23 @@ class TertiumApp:
             })
         candidates.sort(key=lambda item: (-int(item.get("score") or 0), float(item.get("age_seconds") or 0.0)))
         return candidates[:4]
+
+    def _fresh_direct_crash_candidate(self, finding: dict, candidate: dict) -> bool:
+        # Timestamp correlation is a minimum freshness screen, not proof of causation.
+        try:
+            started = float(self.config.get("last_modded_launch_at") or 0)
+            observed = float(finding.get("mtime") or 0)
+        except (TypeError, ValueError):
+            return False
+        if self.config.get("last_launch_mode") != "modded" or started <= 0 or not started <= observed <= time.time() + 5:
+            return False
+        if str(candidate.get("confidence") or "").lower() != "high":
+            return False
+        if str(candidate.get("source") or "") in {"learned-crash-signature", "recent-install-or-update"}:
+            return False
+        name = str(candidate.get("logical_name") or "").casefold()
+        return any(m["enabled"] and m["logical_name"].casefold() == name
+                   for m in scan_installed_mods(self.game_dir))
 
     def _refresh_crash_guard(self) -> dict | None:
         if not self.game_dir or not validate_game_dir(self.game_dir)[0]:
@@ -1297,7 +1318,7 @@ class TertiumApp:
                 ),
                 "",
             )
-            if signature:
+            if signature and self._fresh_direct_crash_candidate(finding, candidate):
                 self.compatibility.record_crash(
                     name,
                     build,
@@ -1518,34 +1539,8 @@ class TertiumApp:
                 finding = self._refresh_crash_guard()
                 if finding and self.auto_recovery_armed and not self.auto_recovery_attempted:
                     self.auto_recovery_attempted = True
-                    self.auto_recovery_armed = False
-                    candidate = self._primary_crash_candidate(finding)
-                    try:
-                        if candidate and str(candidate.get("confidence") or "").lower() == "high":
-                            name = str(candidate.get("logical_name") or "")
-                            if name:
-                                self._quarantine_candidate(name, finding)
-                                self.log_line(
-                                    f"Automatic Crash Recovery: {name} was implicated; disabled it and relaunching once."
-                                )
-                        else:
-                            result = enter_troubleshooting_safe_mode(
-                                self.game_dir,
-                                self.store,
-                                maintain_load_order=True,
-                            )
-                            self._remember_handled_crash(finding)
-                            self.log_line(
-                                "Automatic Crash Recovery: no reliable single culprit; "
-                                f"disabled {len(result.get('changed') or [])} normal mod(s) and relaunching the core-only safe set once."
-                            )
-                            self.refresh()
-                        self.root.after(750, lambda: self.repair_and_launch(skip_crash_guard=True))
-                    except Exception as exc:
-                        self.log_line(f"Automatic Crash Recovery failed: {exc}")
-                        messagebox.showerror("Automatic Crash Recovery", str(exc))
-                else:
-                    self.auto_recovery_armed = False
+                    self.log_line("Crash Guard: review the crash finding before choosing recovery. No automatic mod changes or relaunch.")
+                self.auto_recovery_armed = False
             self._last_running_state = running
         except Exception as exc:
             self.log_line(f"Game-session monitor warning: {exc}")
@@ -2521,35 +2516,10 @@ class TertiumApp:
             messagebox.showinfo("Darktide is already running", "Darktide.exe is already running.")
             return
 
-        # One-button recovery: never ask the user to diagnose a previous crash.
-        # A direct stack suspect is quarantined automatically. If the crash cannot
-        # be attributed confidently, preserve the user's state and launch a
-        # core-only safe set instead of repeating the same broken mod combination.
+        # Historical crash findings are advisory; never change the mod set on launch
+        # without an explicit recovery choice.
         if not skip_crash_guard:
-            finding = self._refresh_crash_guard()
-            if finding:
-                candidate = self._primary_crash_candidate(finding)
-                try:
-                    if candidate and str(candidate.get("confidence") or "").lower() == "high":
-                        name = str(candidate.get("logical_name") or "")
-                        if name:
-                            self._quarantine_candidate(name, finding)
-                            self.log_line(f"Automatic Crash Guard: disabled {name} before launch.")
-                    else:
-                        result = enter_troubleshooting_safe_mode(
-                            self.game_dir,
-                            self.store,
-                            maintain_load_order=True,
-                        )
-                        self._remember_handled_crash(finding)
-                        self.log_line(
-                            "Automatic Crash Guard: no reliable single culprit; "
-                            f"switched to the core-only safe set ({len(result.get('changed') or [])} mod(s) disabled)."
-                        )
-                        self.refresh()
-                except Exception as exc:
-                    messagebox.showerror("Crash Guard", str(exc))
-                    return
+            self._refresh_crash_guard()
         self._run_worker(lambda: self._repair_worker(True), "Checking loader and preparing Darktide…")
 
     def _repair_worker(self, launch_after: bool = False) -> None:
