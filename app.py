@@ -2624,6 +2624,12 @@ class TertiumApp:
         return f"Update queue: {completed + 1}/{max(total, remaining)} · {current}"
 
     def update_all(self) -> None:
+        if self.worker_active:
+            messagebox.showinfo("Tertium is busy", "Finish the current task before updating mods.")
+            return
+        if self.guided_update_active and self.guided_update_queue:
+            self._open_next_guided_update()
+            return
         if is_darktide_running():
             messagebox.showerror("Darktide is running", "Close Darktide before updating mods.")
             return
@@ -2635,15 +2641,19 @@ class TertiumApp:
             return
         if self.guided_update_queue and not self.guided_update_active:
             next_name = self.guided_update_queue[0][0].name
-            if messagebox.askyesno(
+            choice = messagebox.askyesnocancel(
                 "Resume Update All",
                 f"{len(self.guided_update_queue)} guided update(s) are still paused from the previous session.\n\n"
-                f"Next: {next_name}\n\nResume that queue now?",
-            ):
+                f"Next: {next_name}\n\nYes: resume. No: discard queue and check again. Cancel: keep paused.",
+            )
+            if choice is True:
                 self.guided_update_active = True
                 self._save_guided_update_state()
                 self._open_next_guided_update()
-            return
+                return
+            if choice is None:
+                return
+            self._clear_guided_update_state()
         if not messagebox.askyesno(
             "Update all tracked mods",
             "Tertium will check every tracked Nexus mod and create a protected state snapshot before changing anything.\n\n"
@@ -2734,6 +2744,14 @@ class TertiumApp:
             return
         old, successor = self.guided_update_queue[0]
         file_id = int(successor.get("file_id") or 0)
+        current = self.store.get(old.mod_id)
+        if current is None or current.file_id != old.file_id or current.source != "nexus" or file_id <= 0:
+            self.guided_update_active = False
+            self.guided_waiting_mod_id = None
+            self._clear_guided_update_state()
+            self.guided_update_status.set("Update queue: changed mod state · run Update All again")
+            self.log_line("Saved update queue no longer matches the installed registry. Recheck updates before installing.")
+            return
         self.guided_waiting_mod_id = old.mod_id
         self.guided_update_status.set(self._guided_update_progress_text())
         self.status.set(f"Waiting for Nexus authorization: {old.name}")
