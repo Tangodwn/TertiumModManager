@@ -1,2 +1,2 @@
-__version__ = "0.8.37"
-RELEASE_NAME = "Mod Integrity & Repair"
+__version__ = "0.8.38"
+RELEASE_NAME = "Intelligent Load Ordering"
