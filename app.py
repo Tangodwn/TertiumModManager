@@ -55,6 +55,7 @@ from core import (
     loader_patch_state,
     read_steam_build_id,
     repair_after_game_update,
+    repair_cached_mod,
     restore_latest_loader_backup,
     scan_installed_mods,
     prune_backups,
@@ -758,6 +759,7 @@ class TertiumApp:
         ttk.Button(actions, text="Discover Mods", command=self.open_nexus_catalog).pack(side=LEFT, padx=(0, 6))
         self.mod_rollback_button = ttk.Button(actions, text="Rollback Update", command=self.rollback_selected_update)
         self.mod_rollback_button.pack(side=LEFT, padx=(0, 6))
+        ttk.Button(actions, text="Repair Selected", command=self.repair_selected_mod).pack(side=LEFT, padx=(0, 6))
         self.mod_remove_button = ttk.Button(actions, text="Remove", style="Danger.TButton", command=self.remove_selected)
         self.mod_remove_button.pack(side=LEFT, padx=(0, 6))
         ttk.Button(actions, text="Refresh", command=self.refresh).pack(side=RIGHT)
@@ -3234,6 +3236,31 @@ class TertiumApp:
             self.refresh()
         except Exception as exc:
             messagebox.showerror("Toggle mod", str(exc))
+
+    def repair_selected_mod(self) -> None:
+        if self.worker_active or not self.game_dir:
+            return
+        if is_darktide_running():
+            messagebox.showinfo("Repair mod", "Close Darktide before repairing mods.")
+            return
+        selected = self.tree.selection()
+        if not selected:
+            messagebox.showinfo("Repair mod", "Select a mod first.")
+            return
+        folder = str(self.tree.item(selected[0], "values")[4])
+        rec = self._record_for_folder(folder)
+        if not rec or rec.mod_id in CORE_NAMES:
+            messagebox.showinfo("Repair mod", "Select a tracked normal mod. Core components use loader repair.")
+            return
+        if not messagebox.askyesno("Repair selected mod",
+                                   f"Reinstall {rec.name} from its verified cached archive? Existing files will be backed up."):
+            return
+        game_dir = self.game_dir
+        def worker() -> None:
+            result = repair_cached_mod(game_dir, self.store, rec.mod_id,
+                                       log=lambda msg: self.queue.put(("log", msg)))
+            self.queue.put(("message", ("info", "Repair complete", f"Reinstalled {result.name} {result.version}.")))
+        self._run_worker(worker, f"Repairing {rec.name}…")
 
     def rollback_selected_update(self) -> None:
         if not self.game_dir:
