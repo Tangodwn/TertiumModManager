@@ -1849,9 +1849,44 @@ def audit_mod_dependencies(game_dir: Path, aml_active: bool = False) -> list[dic
     return issues
 
 
+def plan_mod_load_order(game_dir: Path, enabled_names: list[str]) -> dict[str, Any]:
+    """Stable topological ordering of literal declared rules; never execute Lua."""
+    names = {name.casefold(): name for name in enabled_names
+             if name and name.casefold() not in {"dmf", "base"}}
+    priority = list(dict.fromkeys([k for name in current_mod_load_order(game_dir)
+                                  if (k := name.casefold()) in names] + list(names)))
+    edges = {key: set() for key in names}
+    reasons = []
+    for item in scan_installed_mods(game_dir):
+        key = item["logical_name"].casefold()
+        if not item["enabled"] or key not in names:
+            continue
+        rules = mod_declared_rules(mods_dir(game_dir) / item["folder"])
+        for rule in ("require", "load_after", "load_before"):
+            for dep in rules[rule]:
+                other = dep.casefold()
+                if other not in names:
+                    continue
+                first, second = (key, other) if rule == "load_before" else (other, key)
+                edges[second].add(first)
+                reasons.append(f"{names[first]} before {names[second]} ({rule})")
+    remaining = set(names)
+    ordered = []
+    while remaining:
+        ready = next((key for key in priority if key in remaining and not (edges[key] & remaining)), None)
+        if ready is None:
+            return {"ok": False, "order": [names[k] for k in priority],
+                    "unresolved": [names[k] for k in priority if k in remaining], "reasons": reasons}
+        ordered.append(ready)
+        remaining.remove(ready)
+    return {"ok": True, "order": [names[k] for k in ordered], "unresolved": [], "reasons": reasons}
+
+
 def write_mod_load_order(game_dir: Path, enabled_logical_names: list[str]) -> None:
     """Update manual load order while preserving existing custom order/comments where possible."""
     path = mods_dir(game_dir) / "mod_load_order.txt"
+    plan = plan_mod_load_order(game_dir, enabled_logical_names)
+    enabled_logical_names = plan["order"]
     enabled_by_key = {name.casefold(): name for name in enabled_logical_names if name and name.casefold() not in {"dmf", "base"}}
     written: set[str] = set()
     output: list[str] = []
@@ -1878,7 +1913,24 @@ def write_mod_load_order(game_dir: Path, enabled_logical_names: list[str]) -> No
     while output and not output[-1].strip():
         output.pop()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("\n".join(output) + ("\n" if output else ""), encoding="utf-8")
+    ordered = iter(enabled_logical_names)
+    output = [next(ordered) if line.strip() and not line.strip().startswith("--") else line
+              for line in output]
+    content = "\n".join(output) + ("\n" if output else "")
+    # Replace atomically; leave the previous file intact if writing fails.
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                     prefix=".tertium-order-", delete=False) as handle:
+        temp_path = Path(handle.name)
+        try:
+            handle.write(content)
+        except Exception:
+            handle.close()
+            temp_path.unlink(missing_ok=True)
+            raise
+    try:
+        temp_path.replace(path)
+    finally:
+        temp_path.unlink(missing_ok=True)
 
 
 def steam_manifest_path(game_dir: Path) -> Path | None:
@@ -2668,6 +2720,10 @@ def modded_launch_preflight(game_dir: Path, store: RegistryStore) -> dict[str, A
         for issue in dependencies
         if str(issue.get("severity") or "").lower() == "error"
     )
+    order_plan = plan_mod_load_order(game_dir, enabled_logical_names)
+    if not order_plan["ok"]:
+        blockers.append({"severity": "error", "source": "dependency", "mod": ", ".join(order_plan["unresolved"]),
+                         "message": "Conflicting declared load-order rules; no valid ordering found."})
     warnings = [
         dict(issue, source="structure")
         for issue in structure
@@ -2685,7 +2741,7 @@ def modded_launch_preflight(game_dir: Path, store: RegistryStore) -> dict[str, A
         "warnings": warnings,
         "aml_active": aml_active,
         "load_order_managed_by_tertium": True,
-        "load_order_entries": enabled_logical_names,
+        "load_order_entries": current_mod_load_order(game_dir),
     }
 
 
