@@ -2291,6 +2291,11 @@ class TertiumApp:
 
         if self.guided_update_active and self.guided_update_queue and self.guided_waiting_mod_id == link.mod_id:
             old, successor = self.guided_update_queue[0]
+            current = self.store.get(old.mod_id)
+            if current is None or current.file_id != old.file_id or current.source != "nexus":
+                self._clear_guided_update_state()
+                messagebox.showinfo("Update queue changed", "The installed mod changed. Run Update All to check the current version.")
+                return
             expected_file = int(successor.get("file_id") or 0)
             if expected_file and link.file_id != expected_file:
                 messagebox.showerror(
@@ -3307,6 +3312,14 @@ class TertiumApp:
         self.toggle_selected()
 
     def launch_vanilla(self) -> None:
+        if self.worker_active:
+            messagebox.showinfo("Tertium is busy", "Finish the current task before launching Darktide.")
+            return
+        self.guided_update_active = False
+        self.guided_waiting_mod_id = None
+        if self.guided_update_queue:
+            self._save_guided_update_state()
+            self.guided_update_status.set("Update queue: paused for gameplay")
         if not self.game_dir:
             messagebox.showerror("Setup", "Choose your Darktide game folder first.")
             return
@@ -3336,6 +3349,14 @@ class TertiumApp:
         self._run_worker(worker, "Preparing vanilla Darktide…")
 
     def launch_game(self) -> None:
+        if self.worker_active:
+            messagebox.showinfo("Tertium is busy", "Finish the current task before launching Darktide.")
+            return
+        self.guided_update_active = False
+        self.guided_waiting_mod_id = None
+        if self.guided_update_queue:
+            self._save_guided_update_state()
+            self.guided_update_status.set("Update queue: paused for gameplay")
         if is_darktide_running():
             messagebox.showinfo("Darktide is already running", "Darktide.exe is already running.")
             return
