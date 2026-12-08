@@ -2,8 +2,8 @@
 
 Tertium is a free, unofficial Windows mod manager and launcher for **Warhammer 40,000: Darktide**.
 
-Current version: **0.8.35**  
-Current development baseline: **v0.8.35 — Resumable Update Queue**
+Current version: **0.8.36**  
+Current development baseline: **v0.8.36 — Queue Reliability Hardening**
 
 ## Goals
 
