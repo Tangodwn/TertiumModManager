@@ -1886,6 +1886,8 @@ def write_mod_load_order(game_dir: Path, enabled_logical_names: list[str]) -> No
     """Update manual load order while preserving existing custom order/comments where possible."""
     path = mods_dir(game_dir) / "mod_load_order.txt"
     plan = plan_mod_load_order(game_dir, enabled_logical_names)
+    if not plan["ok"]:
+        return  # Keep existing file intact until conflicting rules are resolved.
     enabled_logical_names = plan["order"]
     enabled_by_key = {name.casefold(): name for name in enabled_logical_names if name and name.casefold() not in {"dmf", "base"}}
     written: set[str] = set()
@@ -2768,6 +2770,10 @@ def health_report(game_dir: Path, store: RegistryStore) -> dict[str, Any]:
             cache_missing.append(rec.name)
     structure_issues = audit_mod_structure(game_dir)
     dependency_issues = audit_mod_dependencies(game_dir, aml_active=(aml_state is True))
+    order_plan = plan_mod_load_order(game_dir, [m["logical_name"] for m in scanned if m["enabled"]])
+    if not order_plan["ok"]:
+        dependency_issues.append({"severity": "error", "mod": ", ".join(order_plan["unresolved"]),
+                                  "message": "Conflicting declared load-order rules; no valid ordering found."})
     stale_parts = 0
     cutoff = time.time() - (6 * 3600)
     for part in store.cache_dir.glob("*.part"):
