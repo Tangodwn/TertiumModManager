@@ -2090,6 +2090,43 @@ def verify_cached_archive(record: ModRecord, store: RegistryStore) -> bool | Non
         return None
 
 
+def repair_cached_mod(game_dir: Path, store: RegistryStore, mod_id: int,
+                      log: Callable[[str], None] | None = None) -> ModRecord:
+    """Reinstall a normal tracked mod from its verified, same-version archive."""
+    ensure_darktide_not_running()
+    record = store.get(mod_id)
+    if record is None or mod_id in CORE_MOD_IDS:
+        raise ModManagerError("Select a tracked normal mod; core components use loader repair.")
+    if verify_cached_archive(record, store) is not True:
+        raise ModManagerError("No verified cached archive is available. Download this mod again through Nexus or Install Archive.")
+    archive = store.cache_archive_path(record.mod_id, record.file_id, record.file_name)
+    expected = _record_logical_folders(record)
+    if not expected:
+        raise ModManagerError("No tracked mod folders are available for repair.")
+    for other in store.all():
+        if other.mod_id != mod_id and expected & _record_logical_folders(other):
+            raise ModManagerError("Ambiguous mod-folder ownership. Repair stopped without changing files.")
+    target = mods_dir(game_dir)
+    for logical in expected:
+        matches = [p for p in target.iterdir() if p.name.lstrip("_").casefold() == logical]
+        if len(matches) > 1 or any(p.is_symlink() or not p.is_dir() for p in matches):
+            raise ModManagerError("Conflicting mod folders. Repair stopped without changing files.")
+    with tempfile.TemporaryDirectory(prefix="tertium-repair-check-") as td:
+        root = Path(td)
+        extract_archive(archive, root)
+        roots = detect_mod_roots(root)
+        names = [p.name.lstrip("_").casefold() for p in roots]
+        if len(names) != len(set(names)) or set(names) != expected:
+            raise ModManagerError("Cached archive folder names do not match the tracked mod.")
+    create_mod_state_snapshot(game_dir, store, "pre-cached-mod-repair")
+    result = install_archive(game_dir, archive, ModRecord.from_dict(record.to_dict()), store, log=log)
+    enabled = [m["logical_name"] for m in scan_installed_mods(game_dir)
+               if m["enabled"] and m["logical_name"].casefold() not in {"dmf", "base"}]
+    write_mod_load_order(game_dir, enabled)
+    sync_registry_folders(game_dir, store)
+    return result
+
+
 def cached_aml_patch_state(game_dir: Path, store: RegistryStore) -> bool | None:
     """Compare the installed AML-patched mod_manager.lua with the tracked cached AML archive.
 
