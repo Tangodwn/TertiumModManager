@@ -931,12 +931,14 @@ class TertiumApp:
                 f"Cleaned {cleaned['removed']} stale partial download(s) "
                 f"({cleaned['freed'] / 1024**2:.1f} MiB)."
             )
-        if not self.game_dir or not validate_game_dir(self.game_dir)[0]:
+        if not self.game_dir:
             detected = detect_darktide_install()
             if detected:
                 self.game_dir = detected
                 self._save_config()
                 self.log_line(f"Detected Darktide at {detected}")
+        elif not validate_game_dir(self.game_dir)[0]:
+            self.log_line("Configured Darktide folder is unavailable. Kept the existing path and registry; choose the installation explicitly.")
         self.refresh()
         self._refresh_crash_guard()
         self.root.after(1800, lambda: self.check_self_update(announce=False))
@@ -1829,6 +1831,9 @@ class TertiumApp:
         self._run_worker(worker, f"Downloading Tertium v{release.version}…")
 
     def choose_game_dir(self) -> None:
+        if self.worker_active or self.auto_recovery_armed or is_darktide_running():
+            messagebox.showinfo("Change game folder", "Close Darktide and finish active tasks before changing the installation.")
+            return
         path = filedialog.askdirectory(title="Choose Warhammer 40,000 DARKTIDE folder")
         if not path:
             return
@@ -1836,6 +1841,13 @@ class TertiumApp:
         ok, reason = validate_game_dir(p)
         if not ok:
             messagebox.showerror("Invalid folder", reason)
+            return
+        if self.game_dir and p.resolve() != self.game_dir.resolve():
+            messagebox.showwarning(
+                "Installation migration",
+                "This Tertium registry is associated with your existing installation. "
+                "Switching installations is not yet supported safely. Your current path, mods, profiles and backups have been preserved.",
+            )
             return
         self.game_dir = p
         self._save_config()
