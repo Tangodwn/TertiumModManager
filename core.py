@@ -720,11 +720,11 @@ def has_dml(game_dir: Path) -> bool:
 
 
 def has_dmf(game_dir: Path) -> bool:
-    return (mods_dir(game_dir) / "dmf").exists()
+    return (game_dir / "mods" / "dmf").is_dir()
 
 
 def has_aml(game_dir: Path) -> bool:
-    log = mods_dir(game_dir) / "auto_mod_loader_log.txt"
+    log = game_dir / "mods" / "auto_mod_loader_log.txt"
     # The patch itself cannot be reliably fingerprinted without shipping a vendor hash.
     # Treat an installed tracking record or AML's runtime log as positive evidence.
     return log.exists()
@@ -1184,7 +1184,9 @@ def install_archive(
 
 def scan_installed_mods(game_dir: Path) -> list[dict[str, Any]]:
     result: list[dict[str, Any]] = []
-    mdir = mods_dir(game_dir)
+    mdir = game_dir / "mods"
+    if not mdir.is_dir():
+        return result
     for child in sorted(mdir.iterdir(), key=lambda p: p.name.lower()):
         if not child.is_dir() or child.name in {"base"}:
             continue
@@ -2669,6 +2671,8 @@ def reconcile_installed_registry(game_dir: Path, store: RegistryStore) -> dict[s
     if not ok:
         raise ModManagerError(reason)
 
+    if not (game_dir / "mods").is_dir():
+        return {"adopted": [], "adopted_count": 0, "pruned": [], "pruned_count": 0}
     sync_registry_folders(game_dir, store)
     adopted_result = adopt_untracked_installed_mods(game_dir, store)
     scanned = scan_installed_mods(game_dir)
