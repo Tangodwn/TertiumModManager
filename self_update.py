@@ -232,29 +232,28 @@ def last_update_result() -> dict:
 
 
 def cleanup_update_cache(keep_log: bool = True) -> dict:
-    """Remove stale update packages/scripts/staging folders without touching the installed app."""
+    """Remove only old downloaded packages; retain recovery and helper files."""
     cache = update_cache_dir()
     removed = 0
     freed = 0
+    cutoff = time.time() - 7 * 24 * 60 * 60
+    if last_update_result()["state"] in {"incomplete", "failed", "rollback_failed", "unknown"}:
+        return {"removed": 0, "freed": 0, "path": str(cache)}
     for item in list(cache.iterdir()):
-        if keep_log and item.name == "last-update.log":
+        if item.name == "last-update.log":
+            continue
+        # Never remove backups, staging directories, helper scripts, or unknown files.
+        if not item.name.startswith("TertiumModManager-") or item.suffix.lower() not in {".zip", ".sha256"}:
             continue
         try:
-            if item.is_file():
-                freed += item.stat().st_size
-                item.unlink()
-            elif item.is_dir():
-                for child in item.rglob("*"):
-                    try:
-                        if child.is_file():
-                            freed += child.stat().st_size
-                    except OSError:
-                        pass
-                import shutil
-                shutil.rmtree(item, ignore_errors=False)
-            else:
+            if item.is_symlink() or not item.is_file():
                 continue
+            info = item.stat()
+            if info.st_mtime >= cutoff:
+                continue
+            item.unlink()
             removed += 1
+            freed += info.st_size
         except OSError:
             continue
     return {"removed": removed, "freed": freed, "path": str(cache)}
