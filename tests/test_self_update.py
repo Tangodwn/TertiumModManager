@@ -115,3 +115,30 @@ def test_last_update_result_and_cache_cleanup_contract():
     assert "Restart requested" in result_src
     assert "keep_log" in cleanup_src
     assert "last-update.log" in cleanup_src
+
+
+def test_cleanup_preserves_recovery_and_recent_files(tmp_path, monkeypatch):
+    import os
+    import time
+    monkeypatch.setattr(self_update, "update_cache_dir", lambda: tmp_path)
+    old = tmp_path / "TertiumModManager-0.8.1-Portable-x64.zip"
+    recent = tmp_path / "TertiumModManager-0.8.2-Portable-x64.zip"
+    unknown = tmp_path / "unknown.zip"
+    backup = tmp_path / "backup-123"
+    backup.mkdir()
+    for path in (old, recent, unknown, backup / "recovery.exe"):
+        path.write_bytes(b"data")
+    past = time.time() - 8 * 86400
+    os.utime(old, (past, past))
+    os.utime(unknown, (past, past))
+    log = tmp_path / "last-update.log"
+    log.write_text("FAILED: test\n", encoding="utf-8")
+    assert self_update.cleanup_update_cache()["removed"] == 0
+    assert old.exists()
+    log.write_text("Restart requested\n", encoding="utf-8")
+    result = self_update.cleanup_update_cache()
+    assert result["removed"] == 1
+    assert result["freed"] == 4
+    assert not old.exists()
+    assert recent.exists() and unknown.exists() and log.exists()
+    assert (backup / "recovery.exe").exists()
